@@ -38,6 +38,88 @@ function M.renderer()
   return "popup"
 end
 
+-- ── what the opentui core accepts ───────────────────────────────────────────
+
+local probed = {}
+
+--- Does the installed opentui core accept `field = value` in a list spec? Asked of its own spec
+--- validator, so a core without the field (it rejects unknown fields) keeps working, and the
+--- picker never claims a key the core does not bind.
+--- @param field string
+--- @param value any
+--- @return boolean
+function M.core_accepts(field, value)
+  if probed[field] == nil then
+    local loaded, specs = pcall(require, "opentui.spec")
+    local probe = { id = "probe", sections = { { id = "s", title = "s", rows = { { id = "r", label = "r" } } } } }
+    probe[field] = value
+    probed[field] = loaded and type(specs.normalize) == "function" and (pcall(specs.normalize, probe)) or false
+  end
+  return probed[field]
+end
+
+--- Forget what was probed (tests swap the core).
+function M.reset_probe()
+  probed = {}
+end
+
+-- ── messages after the window ───────────────────────────────────────────────
+
+local open_lists = 0
+local queued = {}
+
+--- Is a floating terminal (opentui's host window) still on screen, or Neovim still leaving
+--- terminal mode? Closing the window redraws the mode message over the command line a moment
+--- after the window itself is gone.
+local function host_open()
+  if vim.fn.mode():sub(1, 1) == "t" then
+    return true
+  end
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if
+      vim.api.nvim_win_get_config(win).relative ~= "" and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == "terminal"
+    then
+      return true
+    end
+  end
+  return false
+end
+
+--- Print the queued messages once the host's terminal window is gone (on_close fires before the
+--- process has exited and the window has been torn down), at most about a second later.
+local function flush(tries)
+  tries = tries or 0
+  vim.defer_fn(function()
+    if host_open() and tries < 33 then
+      return flush(tries + 1)
+    end
+    -- One more beat: the redraw that clears the mode message runs after the mode change.
+    vim.defer_fn(function()
+      local msgs = queued
+      queued = {}
+      for _, m in ipairs(msgs) do
+        vim.notify(m[1], m[2])
+      end
+    end, 80)
+  end, 30)
+end
+
+--- A message for the command line. opentui's window is a terminal job whose teardown redraws
+--- the screen and wipes what was printed while it was closing, so with that renderer the
+--- message waits for the window to be gone (and a beat longer); with popup it goes at once.
+--- @param msg string
+--- @param level integer|nil
+function M.say(msg, level)
+  level = level or vim.log.levels.INFO
+  if M.renderer() == "popup" then
+    return vim.notify(msg, level)
+  end
+  queued[#queued + 1] = { msg, level }
+  if open_lists == 0 then
+    flush()
+  end
+end
+
 -- ── list ────────────────────────────────────────────────────────────────────
 
 --- A popup.list_menu spec as an opentui `ui.list` spec. Pure. Row ids must be
@@ -47,10 +129,17 @@ end
 --- dismiss keys are not forwarded; `on_close("quit")` runs `on_dismiss`.
 --- @param spec table
 --- @param id string window id
+--- @param caps { start: boolean, search: boolean, esc: boolean }|nil what the core accepts (default: probed)
 --- @return table opentui spec
 --- @return table<string, table> lookup row id -> item
 --- @return table<string, table> actions action name -> key table
-function M.to_opentui(spec, id)
+function M.to_opentui(spec, id, caps)
+  caps = caps
+    or {
+      start = M.core_accepts("start", "r"),
+      search = M.core_accepts("search", true),
+      esc = M.core_accepts("esc", "close"),
+    }
   local lookup, actions, sections, n = {}, {}, {}, 0
   for gi, group in ipairs(spec.groups) do
     local rows = {}
@@ -89,15 +178,28 @@ function M.to_opentui(spec, id)
     actions[action] = k
     keys[#keys + 1] = { key = k.key, desc = k.desc, action = action }
   end
-  return {
+  local out = {
     id = id,
     title = spec.title,
     intro = #intro > 0 and intro or nil,
     sections = sections,
     keys = keys,
-  },
-    lookup,
-    actions
+  }
+  if caps.search and spec.search then
+    out.search = true
+  end
+  if caps.start and spec.start ~= nil then
+    for rid, item in pairs(lookup) do
+      if item.id == spec.start then
+        out.start = rid
+      end
+    end
+  end
+  -- Esc closes where the menu's own dismiss keys include it (popup's default is q and Esc).
+  if caps.esc and (spec.dismiss_keys == nil or vim.tbl_contains(spec.dismiss_keys, "<Esc>")) then
+    out.esc = "close"
+  end
+  return out, lookup, actions
 end
 
 --- @param spec table popup.list_menu shape, plus `id` (a window id, default from the title)
@@ -128,11 +230,21 @@ function M.list(spec)
     end
   end
   os_spec.on_close = function(reason)
+    open_lists = math.max(open_lists - 1, 0)
     if reason == "quit" and spec.on_dismiss then
       spec.on_dismiss()
     end
+    if open_lists == 0 and #queued > 0 then
+      flush()
+    end
   end
-  handle = require("opentui.ui").list(os_spec)
+  open_lists = open_lists + 1
+  local ok_, h = pcall(require("opentui.ui").list, os_spec)
+  if not ok_ then
+    open_lists = math.max(open_lists - 1, 0)
+    error(h, 0)
+  end
+  handle = h
   return handle
 end
 
@@ -223,7 +335,12 @@ function M.toast(lines, opts)
   if #vim.api.nvim_list_uis() == 0 then
     return
   end
-  return require("popup.float").toast(lines, { timeout_ms = opts.timeout_ms, position = "bottom_right" })
+  -- close_on_activity = false: the format run that follows a save moves the cursor, which would
+  -- close the toast at once. popup.nvim without the option ignores it (and closes early).
+  return require("popup.float").toast(
+    lines,
+    { timeout_ms = opts.timeout_ms, position = "bottom_right", close_on_activity = false }
+  )
 end
 
 return M

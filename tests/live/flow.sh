@@ -3,7 +3,7 @@
 # flow in a real TUI, once per renderer, plus the key-legend rule (every legend key works, an
 # unlisted key does nothing).
 #
-#   NVIM_CONFIG_REPO=<config checkout with lua/plugins/formatter-picker.lua> tests/live/flow.sh [popup|opentui]
+#   NVIM_CONFIG_REPO=<config checkout with lua/plugins/formatter-picker.lua> [POPUP=<popup.nvim checkout>] tests/live/flow.sh [popup|opentui]
 #
 # Flows: pick a formatter for "all *.fpdemo files in this repo" (saved in the repo's .nvim.lua, file
 # formatted), back one menu with Backspace, abort with q, a second pick shows the saved choice and
@@ -50,7 +50,8 @@ chk_inert() {
       echo "  ok   unlisted key '$k' does nothing"
     fi
   done
-  smoke_type ':'; smoke_keys Escape # clear the message line again
+  # clear the message line again (the opentui window is a terminal: Esc there closes the list)
+  [ "$renderer" = popup ] && { smoke_type ':'; smoke_keys Escape; }
 }
 # Pick a row: popup renderer searches (/ name Enter Enter); opentui has no search, so it is
 # reached with G (last row) and k.
@@ -79,6 +80,15 @@ done
 cp -r "$C/lua" "$cfg/lua"
 sed -i '/^  never_ask = true,$/d' "$cfg/lua/configs/formatter_choices.lua"
 if [ -d "$C/submodules/lazy.nvim/lua" ]; then ln -s "$C/submodules" "$cfg/submodules"; else ln -s "${FP_SUBMODULES:-$HOME/.config/nvim/submodules}" "$cfg/submodules"; fi
+# POPUP=<popup.nvim checkout> swaps popup.nvim for that checkout (a branch under test).
+if [ -n "${POPUP:-}" ]; then
+  subs=$(readlink -f "$cfg/submodules")
+  mkdir -p "$LIVE_TMP/subs"
+  for entry in "$subs"/*; do ln -s "$entry" "$LIVE_TMP/subs/$(basename "$entry")"; done
+  ln -sfn "$POPUP" "$LIVE_TMP/subs/popup.nvim"
+  rm "$cfg/submodules"
+  ln -s "$LIVE_TMP/subs" "$cfg/submodules"
+fi
 [ -e "$cfg/submodules/formatter-picker.nvim" ] || [ "$root" = "$HOME/dev/hosua/formatter-picker.nvim" ] \
   || { mkdir -p "$LIVE_TMP/dev/hosua"; ln -s "$root" "$LIVE_TMP/dev/hosua/formatter-picker.nvim"; }
 [ "$renderer" = popup ] && sed -i 's|^    opts = {|    opts = {\n      ui = "popup",|' "$cfg/lua/plugins/formatter-picker.lua"
@@ -106,7 +116,7 @@ chk smoke_expect "Don't format"
 chk smoke_reject 'E[0-9]+:'
 if [ "$renderer" = opentui ]; then
   chk smoke_expect '⏎ select'
-  chk smoke_expect 'q close'
+  chk smoke_expect 'q(/Esc)? close'
   chk smoke_reject '<CR>|<BS>|<C-q>'
 else
   chk smoke_expect 'j/k'
@@ -136,7 +146,7 @@ chk smoke_expect 'Use .prettierd. for'
 smoke_type q
 sleep 1
 chk smoke_reject 'Use .prettierd. for|Highlight as'
-chk smoke_expect 'aborted|demo.fpdemo|^ +1 '
+chk smoke_expect 'aborted, nothing saved'
 chk test ! -e "$LIVE_PROJ/.nvim.lua"
 
 echo "== $renderer: the whole flow, this repo's *.fpdemo files, highlight as jsonc"
@@ -156,6 +166,8 @@ sleep 1
 # The "Formatter saved ... pick again with <leader>fp" toast stays 8 s, whatever the cursor does.
 chk smoke_expect 'Formatter saved'
 chk smoke_expect 'Detected filetype incorrect'
+# the command-line message survives the opentui window's teardown (it is printed after it)
+chk smoke_expect 'saved in .*\.nvim\.lua'
 chk smoke_expect '"a": 1, "b": \[1, 2\]'
 chk smoke_reject 'E[0-9]+:'
 chk grep -q 'formatter = "prettierd"' "$LIVE_PROJ/.nvim.lua"

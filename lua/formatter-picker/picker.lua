@@ -30,7 +30,7 @@ local asked = {} -- bufnr -> true; one prompt per buffer per session
 --- Info messages obey the `notify` option; warnings and errors always show.
 local function info(msg)
   if config.get().notify then
-    vim.notify("formatter-picker: " .. msg, vim.log.levels.INFO)
+    ui.say("formatter-picker: " .. msg)
   end
 end
 
@@ -261,6 +261,7 @@ local function ask_highlight(bufnr, formatter, languages, which, done, back)
   local function open(header, groups, start)
     ui.list(nav_spec({
       id = "highlight",
+      search = true,
       title = "Highlight as...",
       header = header,
       groups = groups,
@@ -508,6 +509,7 @@ function open_menu(bufnr, opts)
 
   ui.list {
     id = "formatters",
+    search = true,
     title = "Pick a formatter",
     header = header,
     keys = #saved > 0 and { clear_key(bufnr, opts, saved) } or nil,
