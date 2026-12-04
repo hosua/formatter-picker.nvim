@@ -1,0 +1,61 @@
+----- formatter-list
+  1 {"a":1,"b":[1,2]}
+
+      ╭─────────────────────────────────────────────────────── Pick a formatter ───────────────────────────────────────────────────────╮
+      │▾ How to read this window                                                                                                       │
+      │  Choose a Mason-installed formatter:                                                                                           │
+      │                                                                                                                                │
+      │▾ Don't format  (1)                                              ▾ Installed Mason formatters  (19)                             │
+      │  • No formatter  format-on-save skips it, e.g. COMMIT_EDITMSG     • asmfmt                    keywords: assembly               │
+      │                                                                   • buf                       keywords: protobuf               │
+      │                                                                   • clang-format              keywords: c, c#, c++, json, java…│
+      │                                                                   • cmake_format  cmakelang   keywords: cmake                  │
+      │                                                                   • gdscript-formatter        keywords: gdscript               │
+      │                                                                   • gofumpt                   keywords: go                     │
+      │                                                                   • goimports                 keywords: go                     │
+      │                                                                   • markdown-toc              keywords: markdown               │
+      │                                                                   • prettierd                 keywords: angular, css, flow, gr…│
+      │                                                                   • pretty-php                keywords: php                    │
+      │                                                                   • rubyfmt                   keywords: ruby                   │
+      │                                                                   • ruff_format  ruff         keywords: python                 │
+      │                                                                   • shfmt                     keywords: bash, mksh, shell, zsh │
+      │                                                                   • sqlfmt                    keywords: sql                    │
+      │                                                                   • stylua                    keywords: lua, luau              │
+      │                                                                   • taplo                     keywords: toml                   │
+      │                                                                   • terraform_fmt  terraform  keywords: terraform              │
+      │                                                                   • xmlformatter              keywords: xml                    │
+      │                                                                   • yamlfmt                   keywords: yaml                   │
+      │                                                                                                                                │
+      │                                                                                                                                │
+      │                                                                                                                                │
+      │                                                                                                                                │
+      │                                                                                                                                │
+      │                                                                                                                                │
+      ╰─────────────────── j/k move  J/K header  ⏎ select  l/h open/close  ⇥/za fold  zR/zM all  gg/G ends  q close ───────────────────╯
+
+  TERMINAL 󰈚 opentui-nvim                                                                                           󰉋  proj   29/128
+
+----- scope-list
+  1 {"a":1,"b":[1,2]}
+
+               ╭────────────────────────────────────────── Use `prettierd` for... ───────────────────────────────────────────╮
+               │▾ How to read this window                                                                                    │
+               │  Change this later:                                                                                         │
+               │    • Use :FormatterPicker or press <leader>fp or <leader>pf to pick another formatter for the current file  │
+               │    • c in that menu to clear the saved choices for this file                                                │
+               │    • :FormatterPicker forget to drop the saved choices (formatter and highlighting) for this file           │
+               │    • :FormatterPicker ask to turn the prompt back on after Ctrl+q                                           │
+               │  Folder choices are saved in that folder's .nvim.lua ('exrc'), the rest in                                  │
+               │    /tmp/scratch/cfg/nvim/lua/configs/formatter_choices.lua                                           │
+               │                                                                                                             │
+               │▾ Apply to  (3)                                                                                              │
+               │  • This file only                     /tmp/scratch/proj/demo.fpdemo                                  │
+               │  • All files named `demo.fpdemo`      any directory                                                         │
+               │  • All `*.fpdemo` files in this repo  /tmp/scratch/proj                                              │
+               │                                                                                                             │
+               │                                                                                                             │
+               │                                                                                                             │
+               ╰───── j/k move  J/K header  ⏎ select  l/h open/close  ⇥/za fold  zR/zM all  gg/G ends  ⌫ back  q close ──────╯
+
+  TERMINAL 󰈚 opentui-nvim                                                                                           󰉋  proj   16/109
+
