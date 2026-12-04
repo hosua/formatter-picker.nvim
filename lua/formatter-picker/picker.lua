@@ -472,7 +472,7 @@ local function clear_key(bufnr, opts, saved)
         danger = true,
         on_yes = function()
           if forget(bufnr) then
-            vim.notify("formatter-picker: cleared saved choices for " .. vim.fs.basename(buf_path(bufnr) or ""))
+            info("cleared saved choices for " .. vim.fs.basename(buf_path(bufnr) or ""))
             open_menu(bufnr, opts)
           end
         end,
