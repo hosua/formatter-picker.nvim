@@ -72,6 +72,161 @@ describe("ui.to_opentui", function()
   end)
 end)
 
+local ALL = { start = true, search = true, esc = true }
+local NONE = { start = false, search = false, esc = false }
+
+describe("ui.to_opentui capabilities (start, search, esc)", function()
+  local function with(extra)
+    local s = spec()
+    s.search = true
+    s.start = "stylua"
+    return vim.tbl_extend("force", s, extra or {})
+  end
+
+  it("passes search, the start row id and esc = close when the core accepts them", function()
+    local out = ui.to_opentui(with(), "x", ALL)
+    eq(true, out.search)
+    eq("r2", out.start)
+    eq("close", out.esc)
+  end)
+
+  it("leaves them out for a core that does not know them", function()
+    local out = ui.to_opentui(with(), "x", NONE)
+    eq(nil, out.search)
+    eq(nil, out.start)
+    eq(nil, out.esc)
+  end)
+
+  it("search only where the menu asked for it; start only for a row that exists", function()
+    local s = with { search = false, start = "nope" }
+    local out = ui.to_opentui(s, "x", ALL)
+    eq(nil, out.search)
+    eq(nil, out.start)
+  end)
+
+  it("esc closes only a menu whose own dismiss keys include Esc", function()
+    eq("close", ui.to_opentui(with { dismiss_keys = { "<Esc>", "q" } }, "x", ALL).esc)
+    eq(nil, ui.to_opentui(with { dismiss_keys = { "q" } }, "x", ALL).esc)
+  end)
+end)
+
+describe("ui.core_accepts (feature detection through the core's own validator)", function()
+  local function core(fields)
+    package.loaded["opentui.spec"] = {
+      normalize = function(s)
+        for k in pairs(s) do
+          if k ~= "id" and k ~= "sections" and not fields[k] then
+            error(k .. ": unknown field", 0)
+          end
+        end
+      end,
+    }
+    ui.reset_probe()
+  end
+  local function done()
+    package.loaded["opentui.spec"] = nil
+    ui.reset_probe()
+  end
+
+  it("is true for a field the core validates and false for one it rejects", function()
+    core { search = true, start = true }
+    eq(true, ui.core_accepts("search", true))
+    eq(true, ui.core_accepts("start", "r"))
+    eq(false, ui.core_accepts("esc", "close"))
+    done()
+  end)
+
+  it("is false when opentui is not installed", function()
+    done()
+    eq(false, ui.core_accepts("search", true))
+  end)
+end)
+
+describe("ui.say", function()
+  local function capture(fn)
+    local got = {}
+    local notify = vim.notify
+    vim.notify = function(msg)
+      got[#got + 1] = msg
+    end
+    local ok_, err = pcall(fn, got)
+    vim.notify = notify
+    if not ok_ then
+      error(err, 0)
+    end
+  end
+
+  it("goes straight to the command line with the popup renderer", function()
+    config.resolve { ui = "popup" }
+    capture(function(got)
+      ui.say "saved"
+      eq({ "saved" }, got)
+    end)
+    config.resolve {}
+  end)
+
+  it("with opentui waits for the window to close, then a beat longer", function()
+    with_fake_opentui(function(lists)
+      config.resolve {}
+      capture(function(got)
+        ui.list(spec())
+        ui.say "saved in x"
+        vim.wait(120, function()
+          return false
+        end)
+        eq({}, got, "printed while the window was still open")
+        lists[1].spec.on_close "select"
+        eq({}, got, "printed in the same tick as the close")
+        vim.wait(300, function()
+          return #got > 0
+        end)
+        eq({ "saved in x" }, got)
+      end)
+    end)
+    config.resolve {}
+  end)
+
+  it("keeps waiting while the host's floating terminal is still on screen", function()
+    with_fake_opentui(function()
+      config.resolve {}
+      capture(function(got)
+        local buf = vim.api.nvim_create_buf(false, true)
+        local win = vim.api.nvim_open_win(buf, false, { relative = "editor", row = 1, col = 1, width = 20, height = 3 })
+        vim.api.nvim_buf_call(buf, function()
+          vim.fn.jobstart({ "sleep", "5" }, { term = true })
+        end)
+        ui.say "saved in x"
+        vim.wait(250, function()
+          return false
+        end)
+        eq({}, got, "printed over the host's window")
+        vim.api.nvim_win_close(win, true)
+        vim.wait(400, function()
+          return #got > 0
+        end)
+        eq({ "saved in x" }, got)
+        vim.api.nvim_buf_delete(buf, { force = true })
+      end)
+    end)
+    config.resolve {}
+  end)
+
+  it("with opentui and no window open it still waits a beat (the host may be tearing down)", function()
+    with_fake_opentui(function()
+      config.resolve {}
+      capture(function(got)
+        ui.say "aborted"
+        eq({}, got)
+        vim.wait(300, function()
+          return #got > 0
+        end)
+        eq({ "aborted" }, got)
+      end)
+    end)
+    config.resolve {}
+  end)
+end)
+
 describe("ui.renderer / ui.list", function()
   it("uses popup.nvim when opentui.nvim is not installed", function()
     config.resolve {}
@@ -154,5 +309,25 @@ describe("ui.message_lines", function()
       { { "" } },
       { { "  plain", "PopupHint" } },
     }, lines)
+  end)
+end)
+
+describe("ui.toast", function()
+  it("asks popup.float for a toast that outlives cursor moves, with the configured timeout", function()
+    local float = require "popup.float"
+    local real_toast, real_uis = float.toast, vim.api.nvim_list_uis
+    local got
+    float.toast = function(lines, opts)
+      got = { lines = lines, opts = opts }
+      return 1
+    end
+    vim.api.nvim_list_uis = function()
+      return { {} }
+    end
+    ui.toast({ "Formatter saved" }, { timeout_ms = 8000 })
+    float.toast, vim.api.nvim_list_uis = real_toast, real_uis
+    eq({ "Formatter saved" }, got.lines)
+    eq(false, got.opts.close_on_activity)
+    eq(8000, got.opts.timeout_ms)
   end)
 end)
