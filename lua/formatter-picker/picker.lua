@@ -123,7 +123,7 @@ end
 
 --- Mason-installed formatter packages that conform knows, as menu items.
 --- @return table[]
-local function mason_formatters()
+local function mason_formatters(not_installed)
   local ok, registry = pcall(require, "mason-registry")
   if not ok then
     return {}
@@ -135,6 +135,17 @@ local function mason_formatters()
       by_command[command] = by_command[command] or {}
       table.insert(by_command[command], i.name)
     end
+  end
+  if not_installed then
+    local all_ok, all = pcall(registry.get_all_packages)
+    local packages = {}
+    for _, pkg in ipairs(all_ok and all or {}) do
+      local installed_ok, installed = pcall(pkg.is_installed, pkg)
+      if not (installed_ok and installed) then
+        packages[#packages + 1] = pkg
+      end
+    end
+    return model.mason_items(packages, by_command)
   end
   return model.mason_items(registry.get_installed_packages(), by_command)
 end
@@ -445,7 +456,7 @@ local function forget(bufnr)
   return true
 end
 
-local open_menu
+local open_menu, open_window
 
 --- The "c: clear saved choice" key, only when the picker saved something here.
 local function clear_key(bufnr, opts, saved)
@@ -488,6 +499,9 @@ end
 --- @param bufnr integer
 --- @param opts { header: table[]|nil }
 function open_menu(bufnr, opts)
+  if ui.renderer() == "opentui" and require("formatter-picker.window").supported() then
+    return open_window(bufnr, opts)
+  end
   local items = mason_formatters()
   if #items == 0 then
     vim.notify("formatter-picker: no Mason-installed formatters conform can use (try :Mason)", vim.log.levels.WARN)
@@ -523,6 +537,125 @@ function open_menu(bufnr, opts)
   }
 end
 
+--- The one-window picker (window.lua): the same questions and saves as the chained menus, with
+--- the scope chosen in the window instead of a menu of its own.
+--- @param bufnr integer
+--- @param opts { header: table[]|nil }
+function open_window(bufnr, opts)
+  local window = require "formatter-picker.window"
+  local items = mason_formatters()
+  if #items == 0 then
+    vim.notify("formatter-picker: no Mason-installed formatters conform can use (try :Mason)", vim.log.levels.WARN)
+    return
+  end
+  local path, ft = buf_path(bufnr), vim.bo[bufnr].filetype
+  local scopes
+  if path then
+    local root, in_repo = scope.ext_root(path)
+    scopes = model.scope_rows { path = path, filetype = ft, root = root, in_repo = in_repo }
+  end
+  local function label_of(which)
+    for _, row in ipairs(scopes or {}) do
+      if row.id == which then
+        return row.label
+      end
+    end
+    return which
+  end
+  local function reopen()
+    open_menu(bufnr, opts)
+  end
+  local installable = mason_formatters(true)
+  local now, from = current_for(bufnr, scope.FILE)
+  local intro = model.already_known_note(path, ft, now, from)
+  vim.list_extend(intro, opts.header or {})
+  for i, line in ipairs(intro) do
+    intro[i] = type(line) == "table" and line.text or line
+  end
+  window.open {
+    bufnr = bufnr,
+    ft = ft,
+    id = "formatter-picker.window",
+    title = "Pick a formatter",
+    intro = #intro > 0 and intro or nil,
+    items = items,
+    installable = installable,
+    none_id = NONE,
+    scopes = scopes,
+    reopen = reopen,
+    current = function(which)
+      return (current_for(bufnr, which or scope.FILE))
+    end,
+    saved = function(which)
+      return which and state.saved_by_scope(bufnr, "formatter")[which] or nil
+    end,
+    preview = function(formatter, cb)
+      require("formatter-picker.dryrun").run(bufnr, formatter, cb)
+    end,
+    fos = require "formatter-picker.fos",
+    choose = function(item, which)
+      if not path then
+        return apply(bufnr, item.id) -- unnamed buffer: nothing to remember
+      end
+      ask_highlight(bufnr, item.id, item.languages, which, function(new_ft)
+        confirm_change(bufnr, item.id, new_ft, which, function()
+          save_choice(bufnr, item.id, which, new_ft, label_of(which))
+        end)
+      end, reopen)
+    end,
+    clear = function(which)
+      local had = which
+        and (state.saved_by_scope(bufnr, "formatter")[which] or state.saved_by_scope(bufnr, "filetype")[which])
+      if not had then
+        info("nothing saved at this scope: " .. label_of(which or ""):lower())
+        return reopen()
+      end
+      ui.confirm {
+        title = "Clear saved choice?",
+        message = {
+          { text = ("Clear the choice saved for: %s"):format(label_of(which)), level = "warn" },
+          "Formatting goes back to autodetection there. Highlighting already applied stays until you restart Neovim.",
+        },
+        question = "Clear it?",
+        no = "No, keep it",
+        yes = "Yes, clear it",
+        danger = true,
+        on_yes = function()
+          if state.set(bufnr, which, nil) then
+            state.register_filetypes()
+            asked[bufnr] = nil
+            info("cleared the saved choice for " .. label_of(which))
+          end
+          reopen()
+        end,
+        on_no = reopen,
+      }
+    end,
+    install = function(item)
+      local ok, registry = pcall(require, "mason-registry")
+      local pkg = ok and select(2, pcall(registry.get_package, item.package or item.id))
+      if not (pkg and type(pkg) == "table" and pkg.install) then
+        return ui.say(
+          "formatter-picker: Mason has no package " .. model.quote(item.package or item.id),
+          vim.log.levels.WARN
+        )
+      end
+      info("installing " .. model.quote(item.package or item.id) .. " through Mason...")
+      local started, handle = pcall(pkg.install, pkg)
+      if started and type(handle) == "table" and handle.once then
+        handle:once("closed", function()
+          vim.schedule(function()
+            info(model.quote(item.package or item.id) .. " installed")
+            reopen()
+          end)
+        end)
+      else
+        ui.say("formatter-picker: could not start the Mason install", vim.log.levels.WARN)
+      end
+    end,
+  }
+end
+
 -- ── entry points ────────────────────────────────────────────────────────────
 
 --- Format-on-save found nothing to run: say so (yellow), ask whether to choose
@@ -539,6 +672,25 @@ function M.prompt(bufnr)
   vim.schedule(function()
     if not vim.api.nvim_buf_is_valid(bufnr) then
       return
+    end
+    if ui.core_confirm() then
+      return ui.choose {
+        title = "No formatter",
+        level = "warn",
+        lines = { reason, "", "Choose a Mason-installed formatter now?" },
+        choices = {
+          { key = "y", label = "Yes, show the formatter list", default = true },
+          { key = "n", label = "Not now" },
+          { key = "a", label = "Never ask again" },
+        },
+        on_choice = function(key)
+          if key == "y" then
+            open_menu(bufnr, { header = { "Choose a Mason-installed formatter:" } })
+          elseif key == "a" and state.set_never_ask(true) then
+            info "won't ask again (`:FormatterPicker ask` re-enables)"
+          end
+        end,
+      }
     end
     ui.list {
       id = "prompt",
