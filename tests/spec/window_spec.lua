@@ -104,6 +104,15 @@ describe("window.spec", function()
   end)
 end)
 
+describe("window.spec free_keys", function()
+  local rows = window.rows(items, installable, "lua", {}, "none")
+  it("asks the core for Tab only when the scope key is Tab", function()
+    local row = { id = "scope", label = "x" }
+    eq({ "<Tab>" }, window.spec({ id = "w", title = "P", rows = rows, scope_row = row, scope_key = "<Tab>" }).free_keys)
+    eq(nil, window.spec({ id = "w", title = "P", rows = rows, scope_row = row, scope_key = "s" }).free_keys)
+  end)
+end)
+
 describe("window.scope_key", function()
   it("is Tab when the core accepts it, else s", function()
     eq(

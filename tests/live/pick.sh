@@ -68,18 +68,18 @@ if [ "$renderer" = opentui ]; then
   chk smoke_expect 'i install'
   chk smoke_expect 'x clear'
   chk smoke_expect 'f format-on-save'
-  chk smoke_expect 's scope|⇥ scope'
+  chk smoke_expect '⇥ scope'
   echo "== search prettierd: the preview shows its diff against the buffer"
   smoke_keys / ; smoke_type 'prettierd'; smoke_keys Enter
   sleep 2
   chk smoke_expect '\+\{ "a": 1, "b": \[1, 2\] \}'
-  echo "== s cycles the scope row"
-  smoke_type s
+  echo "== ⇥ cycles the scope row"
+  smoke_keys Tab
   sleep 1
   chk smoke_expect '2/3'
   chk smoke_expect 'named'
-  smoke_type s
-  smoke_type s
+  smoke_keys Tab
+  smoke_keys Tab
   sleep 1
   chk smoke_expect 'This file only  \(1/3\)'
   echo "== Enter uses prettierd for this file, highlight as jsonc"
