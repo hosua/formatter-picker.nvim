@@ -185,6 +185,7 @@ function M.mason_items(packages, by_command)
           seen[name] = true
           items[#items + 1] = {
             id = name,
+            package = pkg.name,
             label = name == pkg.name and name or ("%s  %s"):format(name, pkg.name),
             hint = #languages > 0 and ("keywords: " .. table.concat(languages, ", ")) or nil,
             languages = languages,

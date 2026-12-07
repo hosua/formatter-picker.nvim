@@ -10,10 +10,9 @@
 ---   ui.notice(...)     a message that waits for a key (an error or "nothing to do").
 ---   ui.toast(lines)    a message that goes by on its own.
 ---
---- TODO(opentui phase 3b): one window with the formatter list on the left and a
---- diff preview on the right, a scope row cycled with Tab, and a ui.confirm for the
---- format-on-save prompt. Waits for `ui.preview` (phase 1, wave B); see
---- design/docs/plugins/formatter-picker.md in the nvim config repo.
+--- With a core that has the inline preview pane (`window.supported()`), the picker is one
+--- window (window.lua) and ui.confirm is the core's `ui.confirm`; otherwise the chained
+--- popup menus below stay as the fallback.
 local config = require "formatter-picker.config"
 local model = require "formatter-picker.model"
 
@@ -250,6 +249,44 @@ end
 
 -- ── confirm ─────────────────────────────────────────────────────────────────
 
+--- Does ui.confirm draw with the opentui core?
+--- @return boolean
+function M.core_confirm()
+  return M.renderer() == "opentui" and require("formatter-picker.window").supported()
+end
+
+--- The question as the core's ui.confirm: plain lines, the warn/info/danger lines folded into
+--- the dialog's level. No is the default; Esc, q and n answer no.
+local function core_confirm(opts)
+  local lines = {}
+  for _, line in ipairs(opts.message or {}) do
+    local text = type(line) == "table" and line.text or line
+    for _, wrapped in ipairs(text == "" and { "" } or model.wrap(text)) do
+      lines[#lines + 1] = wrapped
+    end
+  end
+  if #lines > 0 then
+    lines[#lines + 1] = ""
+  end
+  lines[#lines + 1] = opts.question or "Are you sure?"
+  return require("opentui.ui").confirm {
+    id = "formatter-picker.confirm",
+    title = opts.title,
+    lines = lines,
+    level = opts.danger and "danger" or "warn",
+    choices = {
+      { key = "n", label = opts.no or "No", default = true },
+      { key = "y", label = opts.yes or "Yes" },
+    },
+    on_choice = function(key)
+      local fn = key == "y" and opts.on_yes or opts.on_no
+      if fn then
+        fn()
+      end
+    end,
+  }
+end
+
 --- The one line to change when opentui's ui.confirm replaces popup.confirm.
 --- @param spec table popup.confirm.open's shape
 local function open_confirm(spec)
@@ -281,6 +318,9 @@ end
 --- runs.
 --- @param opts { title: string, message: (string|table)[]|nil, question: string|nil, yes: string|nil, no: string|nil, danger: boolean|nil, on_yes: fun(), on_no: fun()|nil }
 function M.confirm(opts)
+  if M.core_confirm() then
+    return core_confirm(opts)
+  end
   local hl = require("popup.list_menu").HL
   local lines = M.message_lines(opts.message, hl)
   if #lines > 0 then
@@ -307,6 +347,13 @@ function M.confirm(opts)
 end
 
 -- ── messages ────────────────────────────────────────────────────────────────
+
+--- A question with your own choices on the core's ui.confirm: `choices` is `{ key, label, default }`
+--- and `on_choice(key)` gets nil when cancelled. Only call it when `core_confirm()` is true.
+--- @param opts table title, lines, level, choices, on_choice
+function M.choose(opts)
+  return require("opentui.ui").confirm(vim.tbl_extend("force", { id = "formatter-picker.choose" }, opts))
+end
 
 --- A centred message that waits for Enter (or q / Esc): an error or "nothing to do". The first
 --- line is the headline.
