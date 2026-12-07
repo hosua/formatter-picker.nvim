@@ -30,6 +30,16 @@ function M.key_free(key)
     sections = { { id = "s", title = "s", rows = { { id = "r", label = "r" } } } },
     keys = { { key = key, desc = "x", action = "x" } },
   }
+  if key == "<Tab>" then
+    -- ⇥ belongs to the core's fold until the window asks for it (ui.features.free_keys_tab).
+    local fok, features = pcall(function()
+      return require("opentui.ui").features
+    end)
+    if not (fok and features and features.free_keys_tab) then
+      return false
+    end
+    probe.free_keys = { "<Tab>" }
+  end
   return (pcall(specs.normalize, probe))
 end
 
@@ -110,6 +120,7 @@ function M.spec(o)
     intro = o.intro,
     sections = sections,
     keys = keys,
+    free_keys = o.scope_row and o.scope_key == "<Tab>" and { "<Tab>" } or nil,
     search = true,
     esc = "close",
     select_desc = "use",
