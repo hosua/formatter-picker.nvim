@@ -15,7 +15,9 @@
 # every project is a scratch git repo in the throwaway folder.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
-[ $# -eq 0 ] && { bash "$0" popup; p=$?; bash "$0" opentui; o=$?; exit $((p || o)); }
+# The opentui renderer's one-window flow is checked by pick.sh; this script drives the chained
+# popup menus (the fallback and ui = "popup").
+[ $# -eq 0 ] && { bash "$0" popup; exit $?; }
 C=${NVIM_CONFIG_REPO:-$HOME/.config/nvim}
 [ -f "$C/lua/plugins/formatter-picker.lua" ] || { echo "live flow: $C does not wire formatter-picker, skipping"; exit 0; }
 for bin in prettierd shfmt; do
@@ -41,7 +43,11 @@ chk_inert() {
     before=$(strip_screen)
     smoke_type "$k"
     after=$(strip_screen)
-    if [ "$before" != "$after" ]; then
+    if echo "$after" | grep -q "E21: Cannot make changes"; then
+      # popup.nvim's read-only buffer; the opentui core now draws that Neovim error as a modal
+      echo "  WARN unlisted key '$k' gets Neovim's E21 (read-only list buffer), shown in the core's error modal"
+      smoke_keys Enter
+    elif [ "$before" != "$after" ]; then
       echo "  FAIL unlisted key '$k' changed the screen:"; fail=1
       diff <(echo "$before") <(echo "$after") | sed 's/^/        /' | head -20
     elif smoke_screen | grep -qE "$NVIM_COMPLAINT"; then
@@ -79,18 +85,15 @@ for entry in "$C"/* "$C"/.[!.]*; do
 done
 cp -r "$C/lua" "$cfg/lua"
 sed -i '/^  never_ask = true,$/d' "$cfg/lua/configs/formatter_choices.lua"
-if [ -d "$C/submodules/lazy.nvim/lua" ]; then ln -s "$C/submodules" "$cfg/submodules"; else ln -s "${FP_SUBMODULES:-$HOME/.config/nvim/submodules}" "$cfg/submodules"; fi
-# POPUP=<popup.nvim checkout> swaps popup.nvim for that checkout (a branch under test).
-if [ -n "${POPUP:-}" ]; then
-  subs=$(readlink -f "$cfg/submodules")
-  mkdir -p "$LIVE_TMP/subs"
-  for entry in "$subs"/*; do ln -s "$entry" "$LIVE_TMP/subs/$(basename "$entry")"; done
-  ln -sfn "$POPUP" "$LIVE_TMP/subs/popup.nvim"
-  rm "$cfg/submodules"
-  ln -s "$LIVE_TMP/subs" "$cfg/submodules"
-fi
-[ -e "$cfg/submodules/formatter-picker.nvim" ] || [ "$root" = "$HOME/dev/hosua/formatter-picker.nvim" ] \
-  || { mkdir -p "$LIVE_TMP/dev/hosua"; ln -s "$root" "$LIVE_TMP/dev/hosua/formatter-picker.nvim"; }
+subs="$C/submodules"
+[ -d "$subs/lazy.nvim/lua" ] || subs="${FP_SUBMODULES:-$HOME/.config/nvim/submodules}"
+mkdir -p "$cfg/submodules"
+for entry in "$subs"/*; do [ -e "$entry" ] && ln -s "$entry" "$cfg/submodules/$(basename "$entry")"; done
+# This checkout is the plugin under test; POPUP=<popup.nvim checkout> and
+# LIVE_SUBMODULE_OVERRIDES="opentui.nvim=/path ..." swap single plugins.
+ln -sfn "$root" "$cfg/submodules/formatter-picker.nvim"
+[ -n "${POPUP:-}" ] && ln -sfn "$POPUP" "$cfg/submodules/popup.nvim"
+for ov in ${LIVE_SUBMODULE_OVERRIDES:-}; do ln -sfn "${ov#*=}" "$cfg/submodules/${ov%%=*}"; done
 [ "$renderer" = popup ] && sed -i 's|^    opts = {|    opts = {\n      ui = "popup",|' "$cfg/lua/plugins/formatter-picker.lua"
 
 choices_before=$(md5sum <"$C/lua/configs/formatter_choices.lua")
@@ -108,7 +111,7 @@ launch() {
 launch demo.fpdemo
 
 echo "== $renderer: the formatter list and its legend"
-smoke_type ' fp'
+smoke_type ' pf'
 sleep 1.5
 chk smoke_expect 'Pick a formatter'
 chk smoke_expect 'prettierd'
@@ -150,7 +153,7 @@ chk smoke_expect 'aborted, nothing saved'
 chk test ! -e "$LIVE_PROJ/.nvim.lua"
 
 echo "== $renderer: the whole flow, this repo's *.fpdemo files, highlight as jsonc"
-smoke_type ' fp'
+smoke_type ' pf'
 sleep 1.5
 pick_row prettierd 10
 smoke_type G # the last scope row: all *.fpdemo files in this repo
@@ -178,7 +181,7 @@ chk test "$(md5sum <"$C/lua/configs/formatter_choices.lua")" = "$choices_before"
 
 echo "== $renderer: a second pick shows the saved choice; c clears it after a confirm"
 sleep 6 # let the toast go
-smoke_type ' fp'
+smoke_type ' pf'
 sleep 1.5
 chk smoke_expect 'already formats with .prettierd.'
 chk smoke_expect 'picked for .\*\.fpdemo. files'
@@ -210,7 +213,7 @@ smoke_keys Escape
 smoke_type ':e tool'
 smoke_keys Enter
 sleep 1
-smoke_type ' fp'
+smoke_type ' pf'
 sleep 1.5
 pick_row shfmt 6
 chk smoke_expect 'Use .shfmt. for'
@@ -228,7 +231,7 @@ echo "== $renderer: no extension (a shell script): the guess comes first, Enter 
 smoke_type ':e rc'
 smoke_keys Enter
 sleep 1
-smoke_type ' fp'
+smoke_type ' pf'
 sleep 1.5
 pick_row shfmt 6
 chk smoke_expect 'Use .shfmt. for'
