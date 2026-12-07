@@ -15,26 +15,39 @@ local function pkg(name, langs, installed)
   return {
     name = name,
     spec = { categories = { "Formatter" }, bin = { [name] = "x" }, languages = langs },
-    is_installed = function() return installed end,
+    is_installed = function()
+      return installed
+    end,
   }
 end
 local all = { pkg("stylua", { "Lua" }, true), pkg("shfmt", { "Shell" }, true), pkg("selene", { "Lua" }, false) }
 local installs = {}
 local fake_registry = {
   get_installed_packages = function()
-    return vim.tbl_filter(function(p) return p.is_installed() end, all)
+    return vim.tbl_filter(function(p)
+      return p.is_installed()
+    end, all)
   end,
-  get_all_packages = function() return all end,
+  get_all_packages = function()
+    return all
+  end,
   get_package = function(name)
     return {
       install = function()
         installs[#installs + 1] = name
-        return { once = function(_, _, fn) fn() end }
+        return {
+          once = function(_, _, fn)
+            fn()
+          end,
+        }
       end,
     }
   end,
 }
-conform.setup { formatters_by_ft = { lua = { "stylua", "selene" }, sh = { "shfmt" } }, formatters = { selene = { command = "selene" } } }
+conform.setup {
+  formatters_by_ft = { lua = { "stylua", "selene" }, sh = { "shfmt" } },
+  formatters = { selene = { command = "selene" } },
+}
 
 local windows, confirms, formatted, saw
 
@@ -42,9 +55,15 @@ local function fake_core()
   windows, confirms, formatted, saw = {}, {}, {}, {}
   local function handle()
     local h = { closed = {}, rows = {}, updates = {} }
-    function h:close(r) self.closed[#self.closed + 1] = r end
-    function h:set_rows(id, rows) self.rows[id] = rows end
-    function h:update(p) self.updates[#self.updates + 1] = p end
+    function h:close(r)
+      self.closed[#self.closed + 1] = r
+    end
+    function h:set_rows(id, rows)
+      self.rows[id] = rows
+    end
+    function h:update(p)
+      self.updates[#self.updates + 1] = p
+    end
     return h
   end
   package.loaded["opentui.ui"] = {
@@ -83,7 +102,9 @@ local function fake_core()
   }
   package.loaded["mason-registry"] = fake_registry
   ui.reset_probe()
-  conform.format = function(o) formatted[#formatted + 1] = o end
+  conform.format = function(o)
+    formatted[#formatted + 1] = o
+  end
 end
 
 local real_format, real_toast, real_say = conform.format, ui.toast, ui.say
@@ -136,7 +157,12 @@ describe("one-window picker", function()
     local w = windows[1]
     restore()
     eq(1, #windows)
-    eq({ "scope", "available", "installable", "other" }, vim.tbl_map(function(s) return s.id end, w.spec.sections))
+    eq(
+      { "scope", "available", "installable", "other" },
+      vim.tbl_map(function(s)
+        return s.id
+      end, w.spec.sections)
+    )
     ok(row_id(w, "available", "stylua").marked, "the formatter in use is marked")
     ok(row_id(w, "installable", "selene"))
     ok(row_id(w, "other", "shfmt"))
@@ -228,7 +254,9 @@ describe("one-window picker", function()
     act(w, "install", row_id(w, "available", "stylua"))
     eq({}, installs)
     act(w, "install", row_id(w, "installable", "selene"))
-    vim.wait(200, function() return #windows == 2 end)
+    vim.wait(200, function()
+      return #windows == 2
+    end)
     restore()
     eq({ "selene" }, installs)
     eq(2, #windows)
@@ -244,13 +272,23 @@ describe("one-window picker", function()
     local function ask(fn, id)
       conform.format_lines = fn
       local out
-      w.spec.preview.on_preview({ id = id }, function(a, b) out = { a, b } end)
-      vim.wait(500, function() return out ~= nil end)
+      w.spec.preview.on_preview({ id = id }, function(a, b)
+        out = { a, b }
+      end)
+      vim.wait(500, function()
+        return out ~= nil
+      end)
       return out
     end
-    local diff = ask(function(_, _, _, cb) cb(nil, { "x = 1" }) end, "f:stylua")
-    local same = ask(function(_, lines, _, cb) cb(nil, lines) end, "f:stylua")
-    local bad = ask(function(_, _, _, cb) cb({ message = "stylua: parse error" }, nil) end, "f:stylua")
+    local diff = ask(function(_, _, _, cb)
+      cb(nil, { "x = 1" })
+    end, "f:stylua")
+    local same = ask(function(_, lines, _, cb)
+      cb(nil, lines)
+    end, "f:stylua")
+    local bad = ask(function(_, _, _, cb)
+      cb({ message = "stylua: parse error" }, nil)
+    end, "f:stylua")
     local note = ask(real, "none")
     conform.format_lines = real
     restore()
@@ -292,16 +330,22 @@ describe("one-window picker", function()
     fake_core()
     local buf = fixture("a.lua", "lua")
     picker.prompt(buf)
-    vim.wait(200, function() return #confirms == 1 end)
+    vim.wait(200, function()
+      return #confirms == 1
+    end)
     eq("No formatter", confirms[1].title)
     eq("warn", confirms[1].level)
-    local keys = vim.tbl_map(function(c) return c.key end, confirms[1].choices)
+    local keys = vim.tbl_map(function(c)
+      return c.key
+    end, confirms[1].choices)
     eq({ "y", "n", "a" }, keys)
     confirms[1].on_choice "y"
     eq(1, #windows)
     local buf2 = fixture("b.lua", "lua")
     picker.prompt(buf2)
-    vim.wait(200, function() return #confirms == 2 end)
+    vim.wait(200, function()
+      return #confirms == 2
+    end)
     confirms[2].on_choice "a"
     restore()
     eq(true, state.never_ask())
