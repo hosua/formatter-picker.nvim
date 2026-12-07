@@ -94,15 +94,15 @@ function M.spec(o)
   sections[#sections + 1] = { id = "other", title = "Not applicable", collapsed = true, rows = o.rows.other }
   local keys = {}
   if o.scope_row then
-    keys[#keys + 1] = { key = o.scope_key, desc = "scope", action = "scope", priority = 5 }
+    keys[#keys + 1] = { key = o.scope_key, desc = "scope", action = "scope", priority = 1 }
   end
-  keys[#keys + 1] = { key = "i", desc = "install", action = "install", priority = 3 }
-  keys[#keys + 1] = { key = "x", desc = "clear", action = "clear", priority = 2 }
+  keys[#keys + 1] = { key = "i", desc = "install", action = "install", priority = 2 }
+  keys[#keys + 1] = { key = "x", desc = "clear", action = "clear", priority = 3 }
   keys[#keys + 1] = {
     key = "f",
     desc = "format-on-save",
     action = "fos",
-    priority = 1,
+    priority = 4,
   }
   return {
     id = o.id,

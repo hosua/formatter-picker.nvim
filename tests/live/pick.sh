@@ -34,11 +34,14 @@ for entry in "$C"/* "$C"/.[!.]*; do
   esac
 done
 cp -r "$C/lua" "$cfg/lua"
-# A submodule checkout when the config has one; the plugin checkout under test otherwise.
-if [ -d "$C/submodules/lazy.nvim/lua" ]; then ln -s "$C/submodules" "$cfg/submodules"; else ln -s "$HOME/.config/nvim/submodules" "$cfg/submodules"; fi
-# This checkout is the plugin under test (the config's dev path falls back to ~/dev/hosua).
-[ -e "$cfg/submodules/formatter-picker.nvim" ] || [ "$root" = "$HOME/dev/hosua/formatter-picker.nvim" ] \
-  || { mkdir -p "$LIVE_TMP/dev/hosua"; ln -s "$root" "$LIVE_TMP/dev/hosua/formatter-picker.nvim"; }
+# The config's submodules, with this checkout standing in for formatter-picker.nvim (and any
+# LIVE_SUBMODULE_OVERRIDES="opentui.nvim=/path popup.nvim=/path", e.g. a newer core).
+subs="$C/submodules"
+[ -d "$subs/lazy.nvim/lua" ] || subs="$HOME/.config/nvim/submodules"
+mkdir -p "$cfg/submodules"
+for entry in "$subs"/*; do [ -e "$entry" ] && ln -s "$entry" "$cfg/submodules/$(basename "$entry")"; done
+ln -sfn "$root" "$cfg/submodules/formatter-picker.nvim"
+for ov in ${LIVE_SUBMODULE_OVERRIDES:-}; do ln -sfn "${ov#*=}" "$cfg/submodules/${ov%%=*}"; done
 [ "$renderer" = popup ] && sed -i 's|^    opts = {|    opts = {\n      ui = "popup",|' "$cfg/lua/plugins/formatter-picker.lua"
 
 choices_before=$(md5sum <"$C/lua/configs/formatter_choices.lua")
@@ -48,20 +51,61 @@ smoke_start 140 36 env XDG_CONFIG_HOME="$LIVE_TMP/cfg" XDG_DATA_HOME="$LIVE_TMP/
   nvim demo.fpdemo
 sleep 3
 
-echo "== $renderer: open the picker with <leader>fp"
-smoke_type ' fp'
+echo "== $renderer: open the picker with <leader>pf"
+smoke_type ' pf'
 sleep 1
 chk smoke_expect 'Pick a formatter'
 chk smoke_expect 'prettierd'
 chk smoke_reject 'E[0-9]+:'
 
 if [ "$renderer" = opentui ]; then
-  # opentui's window is a terminal job with its own search and keys; the pick flow is driven in
-  # the popup renderer. Here: it draws the sections, the legend, the intro, and q closes it.
-  chk smoke_expect 'How to read this window'
-  chk smoke_expect "Don't format"
-  chk smoke_expect 'Installed Mason formatters'
-  chk smoke_expect 'q close'
+  # One window: scope row, the three sections, a legend with every key, a preview pane.
+  chk smoke_expect 'Apply to'
+  chk smoke_expect 'This file only'
+  chk smoke_expect 'Available'
+  chk smoke_expect 'Installable through Mason'
+  chk smoke_expect 'Not applicable'
+  chk smoke_expect 'i install'
+  chk smoke_expect 'x clear'
+  chk smoke_expect 'f format-on-save'
+  chk smoke_expect 's scope|⇥ scope'
+  echo "== search prettierd: the preview shows its diff against the buffer"
+  smoke_keys / ; smoke_type 'prettierd'; smoke_keys Enter
+  sleep 2
+  chk smoke_expect '\+\{ "a": 1, "b": \[1, 2\] \}'
+  echo "== s cycles the scope row"
+  smoke_type s
+  sleep 1
+  chk smoke_expect '2/3'
+  chk smoke_expect 'named'
+  smoke_type s
+  smoke_type s
+  sleep 1
+  chk smoke_expect 'This file only  \(1/3\)'
+  echo "== Enter uses prettierd for this file, highlight as jsonc"
+  smoke_keys Enter
+  sleep 1
+  chk smoke_expect 'Highlight as'
+  smoke_keys / ; smoke_type 'jsonc'; smoke_keys Enter
+  smoke_keys Enter
+  sleep 3
+  chk smoke_expect 'Formatter saved|saved in'
+  chk smoke_expect '"a": 1, "b": \[1, 2\]'
+  chk smoke_reject 'E[0-9]+:'
+  chk grep -q prettierd "$LIVE_PROJ/.nvim.lua"
+  chk grep -q jsonc "$LIVE_PROJ/.nvim.lua"
+  chk test "$(md5sum <"$C/lua/configs/formatter_choices.lua")" = "$choices_before"
+  echo "== reopen: x clears the choice for this scope after a danger confirm"
+  sleep 6
+  smoke_type ' pf'
+  sleep 2
+  smoke_type x
+  sleep 1
+  chk smoke_expect 'Clear saved choice'
+  smoke_type y
+  sleep 2
+  chk smoke_reject 'E[0-9]+:'
+  smoke_keys Escape
   smoke_type q
   sleep 1
   chk smoke_reject 'Pick a formatter'
