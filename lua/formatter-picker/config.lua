@@ -10,6 +10,7 @@ local M = {}
 --- @field notify boolean show the info messages ("saved in ...", "aborted"); warnings and errors always show
 --- @field toast_ms integer how long the "Formatter saved" toast stays
 --- @field format_timeout_ms integer timeout of the format run right after a choice is saved
+--- @field preview_max_bytes integer buffers over this size get no dry-run preview (0 = no limit); prettier on a big file needs hundreds of MB
 --- @field register_filetypes boolean feed the saved filetypes to vim.filetype.add in setup()
 M.defaults = {
   choices_file = vim.fn.stdpath "data" .. "/formatter-picker/choices.lua",
@@ -18,6 +19,7 @@ M.defaults = {
   notify = true,
   toast_ms = 8000,
   format_timeout_ms = 2000,
+  preview_max_bytes = 262144,
   register_filetypes = true,
 }
 
@@ -49,6 +51,7 @@ function M.validate(cfg)
     notify = "boolean",
     toast_ms = "number",
     format_timeout_ms = "number",
+    preview_max_bytes = "number",
     register_filetypes = "boolean",
   } do
     if type(cfg[name]) ~= want then
