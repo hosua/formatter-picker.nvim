@@ -47,7 +47,10 @@ their leader and maps, the startup order, messages naming the user's real keys.
 - These scripts are kept in the repo so the next run is free; CI never runs them.
 
 Never point a live check at the real data dir of the plugin under test, and never kill
-processes by pattern (`pkill -f`). If a run leaves something behind, report it.
+processes by pattern (`pkill -f`). If a run leaves something behind (an `nvim --embed` or
+`opentui-nvim` whose parent is 1), that is a FAIL: kill it by pid and report it. Before your
+report, check `ps -eo pid,ppid,rss,args` and kill by pid everything you started (workflow,
+"Rules that do not bend").
 
 ## 4. Images for the README
 
