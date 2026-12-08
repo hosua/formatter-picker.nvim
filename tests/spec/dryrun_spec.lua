@@ -39,7 +39,7 @@ end
 describe("daemons", function()
   it("daemon_name: a bare prettierd process, not a client or another program", function()
     eq("prettierd", daemons.daemon_name "prettierd\0")
-    eq("prettierd", daemons.daemon_name "/home/u/.local/share/nvim/mason/bin/prettierd\0")
+    eq("prettierd", daemons.daemon_name "/opt/mason/bin/prettierd\0")
     eq(nil, daemons.daemon_name "prettierd\0/tmp/a.md\0")
     eq(nil, daemons.daemon_name "node\0prettierd\0")
     eq(nil, daemons.daemon_name "")
