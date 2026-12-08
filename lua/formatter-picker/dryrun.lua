@@ -11,6 +11,7 @@ local M = {}
 
 M.MAX_ENTRIES = 8
 M.MAX_DIFF_LINES = 2000
+M.TIMEOUT_MS = 10000 -- a run that never answers frees the slot
 
 local ONESHOT = "formatter_picker_prettier"
 
@@ -86,7 +87,8 @@ end
 local clis = {}
 
 --- Teach conform a formatter that runs prettier once, with prettierd's own settings (cwd,
---- append_args) but not its daemon. Returns its name, or nil when it cannot be set up (no
+--- append_args) but not its daemon. node runs with a 1 MB young generation: the same output with
+--- about 60M less peak memory (237M -> 170M on a 5100-line markdown file, 0.3 s either way). Returns its name, or nil when it cannot be set up (no
 --- node, no prettier): the caller then uses prettierd itself.
 --- @param conform table
 --- @param bufnr integer
@@ -105,7 +107,7 @@ function M.oneshot(conform, bufnr, dirname)
       inherit = false,
       command = node,
       args = function(_, ctx)
-        return { clis[ctx.buf] or cli, "--stdin-filepath", ctx.filename }
+        return { "--max-semi-space-size=1", clis[ctx.buf] or cli, "--stdin-filepath", ctx.filename }
       end,
       range_args = false,
     })
@@ -114,11 +116,15 @@ function M.oneshot(conform, bufnr, dirname)
 end
 
 --- Cache: key -> result, oldest first in `order`. In flight: key -> callbacks waiting.
+--- One run at a time (`running`); the newest request that arrives meanwhile waits in `pending`
+--- and replaces an older one, so scrolling the list never piles up node processes.
 local cache, order, inflight = {}, {}, {}
+local running, pending = false, nil
 
---- Drop every cached result (the picker closed). Answers still in flight are ignored.
+--- Drop every cached result and the waiting request (the picker closed). A run already going
+--- finishes on its own and its answer is ignored.
 function M.clear()
-  cache, order, inflight = {}, {}, {}
+  cache, order, inflight, pending = {}, {}, {}, nil
   clis = {}
 end
 
@@ -153,16 +159,33 @@ local function remember(key, r)
   cache[key] = r
 end
 
+--- The note shown instead of a preview for a buffer over the size limit. Pure.
+--- @param bytes integer
+--- @param limit integer
+--- @return string
+function M.too_big(bytes, limit)
+  return (
+    "Preview skipped: the buffer is %d KB, over the %d KB limit (config `preview_max_bytes`). "
+    .. "The formatter still runs when you pick it."
+  ):format(math.ceil(bytes / 1024), math.ceil(limit / 1024))
+end
+
 --- Run `formatter` on the buffer's lines. `cb(result)` gets what `result` returns, later and at
 --- most once; a formatter that is not installed answers with an error line. The same
 --- (buffer, text, formatter) asked again while the picker is open is answered from the cache,
---- or joins the run already going.
+--- or joins the run already going. Only one formatter runs at a time: a request that waits
+--- while another runs is dropped (answered with an error) when a newer one arrives.
 --- @param bufnr integer
 --- @param formatter string
 --- @param cb fun(r: table)
 function M.run(bufnr, formatter, cb)
   if not vim.api.nvim_buf_is_valid(bufnr) then
     return cb { error = "the buffer is gone" }
+  end
+  local bytes = vim.api.nvim_buf_get_offset(bufnr, vim.api.nvim_buf_line_count(bufnr))
+  local limit = require("formatter-picker.config").get().preview_max_bytes
+  if limit > 0 and bytes > limit then
+    return cb { message = M.too_big(bytes, limit) }
   end
   local key = ("%d:%d:%s"):format(bufnr, vim.api.nvim_buf_get_changedtick(bufnr), formatter)
   if cache[key] then
@@ -180,45 +203,92 @@ function M.run(bufnr, formatter, cb)
   local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
   local path = vim.api.nvim_buf_get_name(bufnr)
   local name = path ~= "" and vim.fs.basename(path) or nil
-  local ok, conform = pcall(require, "conform")
-  local done = false
-  local function finish(r)
-    if done then
-      return
+
+  local function answer(r)
+    if inflight[key] ~= waiting then
+      return -- cleared while it waited or ran: the picker is gone
     end
-    done = true
-    vim.schedule(function()
-      if inflight[key] ~= waiting then
-        return -- cleared while it ran: the picker is gone
+    inflight[key] = nil
+    if not r.error then
+      r = M.bound(r)
+      remember(key, r)
+    end
+    for _, f in ipairs(waiting) do
+      f(r)
+    end
+  end
+
+  local function start()
+    running = true
+    local done = false
+    local timer = vim.uv.new_timer()
+    local function finish(r)
+      if done then
+        return
       end
-      inflight[key] = nil
-      if not r.error then
-        r = M.bound(r)
-        remember(key, r)
+      done = true
+      if timer and not timer:is_closing() then
+        timer:stop()
+        timer:close()
       end
-      for _, f in ipairs(waiting) do
-        f(r)
-      end
+      vim.schedule(function()
+        running = false
+        answer(r)
+        local next_job = pending
+        pending = nil
+        if next_job then
+          next_job.start()
+        end
+      end)
+    end
+    timer:start(
+      M.TIMEOUT_MS,
+      0,
+      vim.schedule_wrap(function()
+        finish { error = "the formatter did not answer in time" }
+      end)
+    )
+    local ok, conform = pcall(require, "conform")
+    if not ok then
+      return finish { error = "conform.nvim is not installed" }
+    end
+    local run_as = formatter
+    if formatter == "prettierd" then
+      run_as = M.oneshot(conform, bufnr, path ~= "" and vim.fs.dirname(path) or vim.fn.getcwd()) or formatter
+    end
+    local started, err = pcall(conform.format_lines, { run_as }, lines, {
+      bufnr = bufnr,
+      async = true,
+      quiet = true,
+      timeout_ms = 2000,
+    }, function(e, new)
+      finish(M.result(e, lines, new, name))
     end)
+    if not started then
+      finish { error = tostring(err) }
+    end
   end
-  if not ok then
-    return finish { error = "conform.nvim is not installed" }
+
+  if running then
+    if pending then
+      local old = pending
+      pending = nil
+      vim.schedule(function()
+        old.drop()
+      end)
+    end
+    pending = {
+      start = start,
+      drop = function()
+        if inflight[key] == waiting then
+          answer { error = "skipped: a newer preview was asked for" }
+        end
+      end,
+    }
+    -- `pending.drop` of an older request answers it; the new one is `pending` now
+    return
   end
-  local run_as = formatter
-  if formatter == "prettierd" then
-    run_as = M.oneshot(conform, bufnr, path ~= "" and vim.fs.dirname(path) or vim.fn.getcwd()) or formatter
-  end
-  local started, err = pcall(conform.format_lines, { run_as }, lines, {
-    bufnr = bufnr,
-    async = true,
-    quiet = true,
-    timeout_ms = 2000,
-  }, function(e, new)
-    finish(M.result(e, lines, new, name))
-  end)
-  if not started then
-    finish { error = tostring(err) }
-  end
+  start()
 end
 
 return M

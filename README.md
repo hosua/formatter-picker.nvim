@@ -84,6 +84,7 @@ Folder-bound choices go in a managed block of that folder's `.nvim.lua` (Neovim'
   notify = true,
   toast_ms = 8000,
   format_timeout_ms = 2000,
+  preview_max_bytes = 262144,
   register_filetypes = true,
 }
 ```
@@ -93,6 +94,9 @@ Folder-bound choices go in a managed block of that folder's `.nvim.lua` (Neovim'
 - `keys.pick`: normal-mode lhs list that opens the picker; `false` installs none (`keys = false` too).
 - `ui`: `"auto"` (opentui.nvim when installed), `"opentui"` or `"popup"`.
 - `notify`: show the info messages; warnings and errors always show.
+- `preview_max_bytes`: buffers over this size get no dry-run diff in the preview pane (`0`: no limit).
+  The preview runs the formatter once on a copy; prettier needs a few hundred MB on a big file. Picking
+  the formatter still formats the file.
 
 ## Health and tests
 
