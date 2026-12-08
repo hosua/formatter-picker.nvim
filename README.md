@@ -84,6 +84,7 @@ Folder-bound choices go in a managed block of that folder's `.nvim.lua` (Neovim'
   notify = true,
   toast_ms = 8000,
   format_timeout_ms = 2000,
+  preview_max_bytes = 262144,
   register_filetypes = true,
 }
 ```
@@ -93,6 +94,18 @@ Folder-bound choices go in a managed block of that folder's `.nvim.lua` (Neovim'
 - `keys.pick`: normal-mode lhs list that opens the picker; `false` installs none (`keys = false` too).
 - `ui`: `"auto"` (opentui.nvim when installed), `"opentui"` or `"popup"`.
 - `notify`: show the info messages; warnings and errors always show.
+- `preview_max_bytes`: buffers over this size get no dry-run diff in the preview pane (`0`: no limit).
+  The preview runs the formatter once on a copy; prettier needs a few hundred MB on a big file. Picking
+  the formatter still formats the file.
+
+## Processes
+
+The preview runs prettier once and the process ends with the answer; nothing is left running. A
+prettierd daemon the picker itself starts (a save that formats through prettierd, the filetype guess,
+a preview with no prettier at hand) is stopped when the picker closes, but only if it was not running
+when the picker opened and it runs in the directory the picker ran the formatter in (the project root
+conform resolves, else Neovim's cwd). A daemon another editor started in another directory is never
+touched.
 
 ## Health and tests
 
