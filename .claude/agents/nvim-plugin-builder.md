@@ -85,3 +85,4 @@ Short and factual, for the lead to pass to the tester:
   tester isolates them in live checks)
 - gate results as printed by `gates.sh`
 - anything left open or not testable headless, and any question for the user
+- processes: confirm `ps` shows nothing you started still running, and name any you killed

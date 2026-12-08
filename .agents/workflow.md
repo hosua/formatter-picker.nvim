@@ -74,6 +74,14 @@ Every float, popup and prompt looks like session-mgr's "Load your last session?"
 - Branches are `feature/<slug>` or `fix/<slug>`; no worktrees, no stash.
 - Never test against real user data: integration runs under a throwaway XDG
   tree, live checks isolate the plugin's own data dirs.
+- Every process you start dies before you report: nvim servers, `opentui-nvim`
+  children, tmux servers (`-L` sockets), Xvfb, language servers, `sleep`/job
+  children. Start them through `tmux_smoke.sh`/`live_lib.sh` (whose
+  `smoke_stop` reaps the whole pane tree, SIGKILL included: an orphaned
+  `nvim --embed` ignores SIGTERM) or record their pids and kill those, never
+  by pattern. Last step before the report: `ps -eo pid,ppid,rss,args` shows
+  nothing you started; list in the report what you had to kill. A leftover
+  is a FAIL for the tester and a bug for the builder.
 - Repo visibility is always given by the owner; a builder never guesses it.
 - Commit messages and PR text follow the humanize rules: the concrete change
   in the subject, why in the body, what was run and seen in the test plan.

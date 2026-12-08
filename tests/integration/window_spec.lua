@@ -271,6 +271,7 @@ describe("one-window picker", function()
     local real = conform.format_lines
     local function ask(fn, id)
       conform.format_lines = fn
+      require("formatter-picker.dryrun").clear() -- same text and formatter: each stub must run, not the cache
       local out
       w.spec.preview.on_preview({ id = id }, function(a, b)
         out = { a, b }
