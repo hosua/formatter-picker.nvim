@@ -154,7 +154,10 @@ local function apply(bufnr, formatter)
   if formatter == NONE or not vim.api.nvim_buf_is_valid(bufnr) then
     return
   end
+  local session = require "formatter-picker.session"
+  session.begin()
   require("conform").format { bufnr = bufnr, formatters = { formatter }, timeout_ms = config.get().format_timeout_ms }
+  session.finish() -- a formatter daemon this format started goes with the picker
 end
 
 -- ── how to pick again ───────────────────────────────────────────────────────
@@ -300,11 +303,14 @@ local function ask_highlight(bufnr, formatter, languages, which, done, back)
 
   info "guessing the filetype..."
   local guess = require "formatter-picker.filetype_guess"
+  local session = require "formatter-picker.session"
+  session.begin() -- the dry runs may start a formatter daemon; it goes when the guess is done
   guess.guess(bufnr, formatter, fts, {
     norm = function(ft)
       return model.LANGUAGE_FILETYPES[ft] or ft
     end,
   }, function(result)
+    session.finish()
     if not vim.api.nvim_buf_is_valid(bufnr) then
       return
     end
@@ -566,13 +572,16 @@ function open_window(bufnr, opts)
     open_menu(bufnr, opts)
   end
   local installable = mason_formatters(true)
+  local session = require "formatter-picker.session"
+  session.begin()
+  local closed = false
   local now, from = current_for(bufnr, scope.FILE)
   local intro = model.already_known_note(path, ft, now, from)
   vim.list_extend(intro, opts.header or {})
   for i, line in ipairs(intro) do
     intro[i] = type(line) == "table" and line.text or line
   end
-  window.open {
+  local win = window.open {
     bufnr = bufnr,
     ft = ft,
     id = "formatter-picker.window",
@@ -583,6 +592,12 @@ function open_window(bufnr, opts)
     none_id = NONE,
     scopes = scopes,
     reopen = reopen,
+    on_close = function()
+      if not closed then
+        closed = true
+        session.finish()
+      end
+    end,
     current = function(which)
       return (current_for(bufnr, which or scope.FILE))
     end,
@@ -654,6 +669,10 @@ function open_window(bufnr, opts)
       end
     end,
   }
+  if not win and not closed then
+    closed = true
+    session.finish()
+  end
 end
 
 -- ── entry points ────────────────────────────────────────────────────────────
