@@ -85,6 +85,28 @@ end
 
 --- dirname of each buffer -> prettier script, read by the oneshot formatter below.
 local clis = {}
+--- buffer -> V8 old-space cap in MB for its next oneshot run (nil = no cap).
+local caps = {}
+
+--- V8 old-space cap (MB) for prettier on a buffer of `bytes`. Pure. Prettier's markdown parser
+--- needs about 0.4 MB per KB of text (measured: 20 KB ok at 24 MB, 120 KB at 48, 240 KB at 96);
+--- the cap is 0.5 MB per KB with a 48 MB floor. Without a cap V8 lets the heap grow to
+--- hundreds of MB before it collects (174M -> 138M peak on a 120 KB file, 0.3 s -> 0.4 s).
+--- @param bytes integer
+--- @return integer
+function M.heap_cap_mb(bytes)
+  return math.max(48, math.ceil(bytes / 2048))
+end
+
+--- Did node die because the heap cap was too tight? Pure.
+--- @param err table|string|nil conform's error
+--- @return boolean
+function M.is_heap_oom(err)
+  local msg = type(err) == "table" and err.message or tostring(err or "")
+  return msg:find("out of memory", 1, true) ~= nil
+    or msg:find("Reached heap limit", 1, true) ~= nil
+    or msg:find("heap limit", 1, true) ~= nil
+end
 
 --- Teach conform a formatter that runs prettier once, with prettierd's own settings (cwd,
 --- append_args) but not its daemon. node runs with a 1 MB young generation: the same output with
@@ -107,7 +129,12 @@ function M.oneshot(conform, bufnr, dirname)
       inherit = false,
       command = node,
       args = function(_, ctx)
-        return { "--max-semi-space-size=1", clis[ctx.buf] or cli, "--stdin-filepath", ctx.filename }
+        local a = { "--max-semi-space-size=1" }
+        if caps[ctx.buf] then
+          a[#a + 1] = "--max-old-space-size=" .. caps[ctx.buf]
+        end
+        vim.list_extend(a, { clis[ctx.buf] or cli, "--stdin-filepath", ctx.filename })
+        return a
       end,
       range_args = false,
     })
@@ -125,7 +152,7 @@ local running, pending = false, nil
 --- finishes on its own and its answer is ignored.
 function M.clear()
   cache, order, inflight, pending = {}, {}, {}, nil
-  clis = {}
+  clis, caps = {}, {}
 end
 
 --- @return integer entries cached right now
@@ -260,14 +287,29 @@ function M.run(bufnr, formatter, cb)
       -- conform runs the formatter itself: a daemon may start where it runs
       require("formatter-picker.session").note_formatter(bufnr, formatter)
     end
-    local started, err = pcall(conform.format_lines, { run_as }, lines, {
-      bufnr = bufnr,
-      async = true,
-      quiet = true,
-      timeout_ms = 2000,
-    }, function(e, new)
-      finish(M.result(e, lines, new, name))
-    end)
+    local capped = run_as == ONESHOT
+    caps[bufnr] = capped and M.heap_cap_mb(bytes) or nil
+    local function format()
+      return pcall(conform.format_lines, { run_as }, lines, {
+        bufnr = bufnr,
+        async = true,
+        quiet = true,
+        timeout_ms = 2000,
+      }, function(e, new)
+        if capped and e and M.is_heap_oom(e) then
+          -- the cap was too tight for this text: once more without it
+          capped = false
+          caps[bufnr] = nil
+          local again, why = format()
+          if not again then
+            finish { error = tostring(why) }
+          end
+          return
+        end
+        finish(M.result(e, lines, new, name))
+      end)
+    end
+    local started, err = format()
     if not started then
       finish { error = tostring(err) }
     end
