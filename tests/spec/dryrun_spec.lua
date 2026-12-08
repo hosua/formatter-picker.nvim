@@ -45,31 +45,39 @@ describe("daemons", function()
     eq(nil, daemons.daemon_name "")
   end)
 
-  it("reap stops only what was not alive before, and snapshot sees a live daemon", function()
-    local function spawn()
-      local sys = vim.system({ "bash", "-c", "exec -a prettierd cat" }, { stdin = true })
+  it("reap stops only new daemons in a noted directory", function()
+    local dir_a, dir_b = vim.fn.tempname(), vim.fn.tempname()
+    vim.fn.mkdir(dir_a, "p")
+    vim.fn.mkdir(dir_b, "p")
+    local here, there = daemons.realpath(dir_a), daemons.realpath(dir_b)
+    local function spawn(cwd)
+      local sys = vim.system({ "bash", "-c", "exec -a prettierd cat" }, { stdin = true, cwd = cwd })
       wait_for(function()
         return daemons.snapshot()[sys.pid] ~= nil
       end)
       return sys
     end
-    local old = spawn()
+    local old = spawn(dir_a)
     local before = daemons.snapshot()
-    local new = spawn()
-    ok(before[old.pid] and not before[new.pid])
-    local stopped = daemons.reap(before)
-    ok(vim.tbl_contains(stopped, new.pid), "the new daemon was not stopped")
-    ok(not vim.tbl_contains(stopped, old.pid), "the old daemon was stopped")
+    local new_here, new_there = spawn(dir_a), spawn(dir_b)
+    ok(before[old.pid] and not before[new_here.pid])
+    eq(here, daemons.cwd_of(new_here.pid))
+    local stopped = daemons.reap(before, { [here] = true })
     local gone = wait_for(function()
-      return daemons.snapshot()[new.pid] == nil
+      return daemons.snapshot()[new_here.pid] == nil
     end)
-    local old_alive = daemons.snapshot()[old.pid] ~= nil
-    old:kill "sigkill"
-    new:kill "sigkill"
-    old:wait()
-    new:wait()
+    local snap = daemons.snapshot()
+    local old_alive, there_alive = snap[old.pid] ~= nil, snap[new_there.pid] ~= nil
+    for _, p in ipairs { old, new_here, new_there } do
+      p:kill "sigkill"
+      p:wait()
+    end
+    vim.fn.delete(dir_a, "rf")
+    vim.fn.delete(dir_b, "rf")
+    eq({ new_here.pid }, stopped)
     ok(gone, "SIGTERM did not end the new daemon")
-    ok(old_alive, "the old daemon is gone")
+    ok(old_alive, "a daemon alive before begin was stopped")
+    ok(there_alive, "a daemon started in another directory was stopped (" .. there .. ")")
   end)
 end)
 
@@ -77,6 +85,7 @@ describe("session", function()
   it("nests: the cache is dropped and daemons are reaped at the outermost finish only", function()
     local sys
     session.begin()
+    session.note_cwd(daemons.realpath(vim.fn.getcwd()))
     sys = vim.system({ "bash", "-c", "exec -a prettierd cat" }, { stdin = true })
     wait_for(function()
       return daemons.snapshot()[sys.pid] ~= nil
