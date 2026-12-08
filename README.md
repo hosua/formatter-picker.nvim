@@ -98,6 +98,15 @@ Folder-bound choices go in a managed block of that folder's `.nvim.lua` (Neovim'
   The preview runs the formatter once on a copy; prettier needs a few hundred MB on a big file. Picking
   the formatter still formats the file.
 
+## Processes
+
+The preview runs prettier once and the process ends with the answer; nothing is left running. A
+prettierd daemon the picker itself starts (a save that formats through prettierd, the filetype guess,
+a preview with no prettier at hand) is stopped when the picker closes, but only if it was not running
+when the picker opened and it runs in the directory the picker ran the formatter in (the project root
+conform resolves, else Neovim's cwd). A daemon another editor started in another directory is never
+touched.
+
 ## Health and tests
 
 `:checkhealth formatter-picker`. `make test`, `make integration` (throwaway XDG tree), `make smoke`

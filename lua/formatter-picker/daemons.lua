@@ -4,9 +4,8 @@
 --- formats through it, and never stops it on its own (~80-260M each). The picker itself starts
 --- some: the preview and the save flow format through conform. `snapshot()` lists the daemons
 --- alive now; `reap(before)` stops the ones that were not alive in `before`, so a daemon that
---- was already running (the user's own, another editor's) is never touched. A daemon another
---- editor starts in the same window of time is stopped too; prettierd starts a new one on its
---- next call.
+--- was already running (the user's own, another editor's) is never touched, and neither is one
+--- started meanwhile in a directory the picker did not run a formatter in.
 ---
 --- Linux only (it reads /proc); elsewhere both calls do nothing.
 local M = {}
@@ -67,14 +66,51 @@ function M.snapshot()
   return out
 end
 
---- Stop the daemons alive now that were not in `before`. SIGTERM: the daemon removes its own
---- runtime file. The pid is checked again just before the signal (pids get reused).
+--- Real path of a directory, or nil.
+--- @param dir string|nil
+--- @return string|nil
+function M.realpath(dir)
+  return dir and uv.fs_realpath(dir) or nil
+end
+
+--- The directory a daemon was started in (prettierd keeps one daemon per directory).
+--- @param pid integer
+--- @return string|nil
+function M.cwd_of(pid)
+  return M.realpath("/proc/" .. pid .. "/cwd")
+end
+
+--- The directory conform runs `formatter` in for this buffer: the formatter's own `cwd` (e.g. the
+--- project root with a prettier config), else Neovim's cwd. This is where its daemon is started.
+--- @param bufnr integer
+--- @param formatter string
+--- @return string|nil
+function M.formatter_cwd(bufnr, formatter)
+  local cwd
+  local ok, conform = pcall(require, "conform")
+  local config = ok and conform.get_formatter_config(formatter, bufnr) or nil
+  if config and type(config.cwd) == "function" then
+    local built, ctx = pcall(require("conform.runner").build_context, bufnr, config)
+    if built then
+      local called, dir = pcall(config.cwd, config, ctx)
+      cwd = called and dir or nil
+    end
+  end
+  return M.realpath(cwd or vim.fn.getcwd())
+end
+
+--- Stop the daemons alive now that were not in `before` and that run in one of `cwds` (a set of
+--- real paths: where the picker ran its formatters). A daemon another editor started in
+--- another directory is left alone. SIGTERM: the daemon removes its own runtime file. The pid
+--- is checked again just before the signal (pids get reused).
 --- @param before table<integer, string> what `snapshot()` returned earlier
+--- @param cwds table<string, boolean> directories the picker ran formatters in
 --- @return integer[] stopped
-function M.reap(before)
+function M.reap(before, cwds)
   local stopped = {}
   for pid, name in pairs(M.snapshot()) do
-    if not before[pid] and M.daemon_name(read("/proc/" .. pid .. "/cmdline") or "") == name then
+    local cwd = not before[pid] and M.cwd_of(pid) or nil
+    if cwd and cwds[cwd] and M.daemon_name(read("/proc/" .. pid .. "/cmdline") or "") == name then
       if uv.kill(pid, "sigterm") == 0 then
         stopped[#stopped + 1] = pid
       end

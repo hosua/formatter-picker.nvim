@@ -156,6 +156,7 @@ local function apply(bufnr, formatter)
   end
   local session = require "formatter-picker.session"
   session.begin()
+  session.note_formatter(bufnr, formatter)
   require("conform").format { bufnr = bufnr, formatters = { formatter }, timeout_ms = config.get().format_timeout_ms }
   session.finish() -- a formatter daemon this format started goes with the picker
 end
@@ -305,6 +306,8 @@ local function ask_highlight(bufnr, formatter, languages, which, done, back)
   local guess = require "formatter-picker.filetype_guess"
   local session = require "formatter-picker.session"
   session.begin() -- the dry runs may start a formatter daemon; it goes when the guess is done
+  session.note_formatter(bufnr, formatter)
+  session.note_cwd(require("formatter-picker.daemons").realpath(vim.fn.getcwd())) -- the scratch buffers have no project
   guess.guess(bufnr, formatter, fts, {
     norm = function(ft)
       return model.LANGUAGE_FILETYPES[ft] or ft

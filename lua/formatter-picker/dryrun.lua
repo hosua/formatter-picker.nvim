@@ -256,6 +256,10 @@ function M.run(bufnr, formatter, cb)
     if formatter == "prettierd" then
       run_as = M.oneshot(conform, bufnr, path ~= "" and vim.fs.dirname(path) or vim.fn.getcwd()) or formatter
     end
+    if run_as == formatter then
+      -- conform runs the formatter itself: a daemon may start where it runs
+      require("formatter-picker.session").note_formatter(bufnr, formatter)
+    end
     local started, err = pcall(conform.format_lines, { run_as }, lines, {
       bufnr = bufnr,
       async = true,

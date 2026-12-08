@@ -257,6 +257,28 @@ describe("processes the picker starts", function()
     ok(alive, "a daemon that was running before the picker opened was stopped (" .. #running .. " running)")
   end)
 
+  it("a daemon another editor starts in another directory meanwhile survives; one in the picker's cwd goes", function()
+    fake_core()
+    local buf, fake = setup(false)
+    local other = tmpdir()
+    picker.pick(buf)
+    local w = windows[1]
+    preview(w, "f:prettierd") -- no prettier at hand: the daemon starts in the picker's cwd
+    local mine = tonumber(vim.fn.readfile(fake .. "/pid")[1])
+    local foreign = vim.system({ "bash", "-c", "exec -a prettierd cat" }, { stdin = true, cwd = other })
+    wait_for(function()
+      return is_daemon(foreign.pid)
+    end)
+    w.handle:close "quit"
+    local mine_gone = exited { mine }
+    local foreign_alive = is_daemon(foreign.pid)
+    foreign:kill "sigkill"
+    foreign:wait()
+    restore()
+    ok(mine_gone, "the daemon in the picker's directory is still alive")
+    ok(foreign_alive, "a daemon started in another directory was stopped")
+  end)
+
   it("the preview runs prettier once and starts no daemon when a prettier is at hand", function()
     if not has_node then
       return
